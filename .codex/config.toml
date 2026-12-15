@@ -2,4 +2,4 @@
 
 [mcp_servers."llmwiki-ro-core"]
 command = "uv"
-args = ["run", "--project", "D:/Projects/synthet-llm-wiki", "python", "D:/Projects/synthet-llm-wiki/scripts/run_llmwiki_mcp.py"]
+args = ["run", "--project", "D:/Projects/synth-agent-wiki", "python", "D:/Projects/synth-agent-wiki/scripts/run_llmwiki_mcp.py"]
