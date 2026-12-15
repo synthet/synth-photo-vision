@@ -4,6 +4,8 @@ Scripts and Ultralytics configs for building datasets and fine-tuning pose/detec
 
 | Path | Semantics |
 |------|-----------|
+| `ai_judges.py` | [Unattended swarm, API and Jev labeling](AI_JUDGES.md) with schema validation and automatic abstention |
+| `campaign_*.py`, `audit_campaign.py` | [Review pilot, audit splits, export evidence, build A1 and compare saved detector predictions](../docs/planning/retraining-campaign.md) |
 | `convert_cub200.py` / prepare helpers | CUB-200 → YOLO labels under `data/` |
 | `train_pose.py` | Fine-tune YOLO pose → run-scoped candidate weights |
 | `train_detect.py` | Fine-tune YOLO detect → run-scoped candidate weights |

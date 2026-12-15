@@ -38,6 +38,8 @@ def write_jsonl_atomic(path: Path, rows: list[dict]) -> None:
 
 
 def validate_label(row: dict, manifest: dict[str, dict]) -> str | None:
+    if row.get("origin") == "ai_panel" or "evidence" in row or row.get("reviewed") is False:
+        return "Machine evidence cannot be submitted as reviewed labels"
     m = manifest.get(row.get("image_id"))
     if m is None:
         return "unknown image_id"
@@ -45,6 +47,18 @@ def validate_label(row: dict, manifest: dict[str, dict]) -> str | None:
         return "rendition hash mismatch"
     if row.get("excluded"):
         return None
+    blind = m.get("kind") == "blind"
+    if blind:
+        birds = row.get("birds")
+        if not isinstance(birds, list) or row.get("no_bird") is not (not birds):
+            return "Confirm bird absence with X or draw all birds"
+        if m.get("burst_id"):
+            for key in ("sharpness", "keeper"):
+                if row.get(key) not in ("1", "2", "3", "4", "5", "unknown", "unusable"):
+                    return f"Rate {key} or mark unknown"
+        ids = [b.get("id") for b in birds]
+        if not all(isinstance(i, str) and i.strip() for i in ids) or len(set(ids)) != len(ids):
+            return "Give each bird a unique subject ID"
     for bird in row.get("birds", []):
         x1, y1, x2, y2 = bird.get("bbox", [0, 0, 0, 0])
         if not (0 <= x1 < x2 <= m["width"] and 0 <= y1 < y2 <= m["height"]):
@@ -52,6 +66,19 @@ def validate_label(row: dict, manifest: dict[str, dict]) -> str | None:
         eyes = bird.get("eyes", [])
         if len(eyes) != 2:
             return f"bird {bird.get('id')}: needs exactly two eye slots"
+        if blind:
+            if [e.get("side") for e in eyes] != ["left", "right"]:
+                return "Label anatomical left then right"
+            head = bird.get("head")
+            if head is not None:
+                if len(head) != 4 or not (0 <= head[0] < head[2] <= m["width"]
+                                          and 0 <= head[1] < head[3] <= m["height"]):
+                    return "Invalid head box"
+            for eye in eyes:
+                if eye.get("state") == "visible" and not (
+                    0 <= eye.get("x", -1) < m["width"] and 0 <= eye.get("y", -1) < m["height"]
+                ):
+                    return "Eye outside rendition"
         for e in eyes:
             if e.get("state") not in ("visible", "hidden", "unresolvable", "unknown"):
                 return f"bird {bird.get('id')}: eye state missing"
@@ -60,9 +87,9 @@ def validate_label(row: dict, manifest: dict[str, dict]) -> str | None:
     return None
 
 
-def make_handler(sample: Path, manifest_rows: list[dict]):
+def make_handler(sample: Path, manifest_rows: list[dict], review=False):
     manifest = {r["image_id"]: r for r in manifest_rows}
-    labels_path = sample / "labels.jsonl"
+    labels_path = sample / ("second.jsonl" if review else "labels.jsonl")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):  # noqa: A002 - quiet; signature matches the base class
@@ -84,7 +111,8 @@ def make_handler(sample: Path, manifest_rows: list[dict]):
                 self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/api/manifest":
                 public = [{k: r[k] for k in ("image_id", "kind", "body", "year", "size_stratum", "width", "height",
-                                             "rendition_sha256", "detector_boxes")} for r in manifest_rows]
+                                             "rendition_sha256", "detector_boxes", "burst_id") if k in r}
+                          for r in manifest_rows]
                 with LOCK:
                     labels = {r["image_id"]: r for r in load_jsonl(labels_path)}
                 self._json(200, {"images": public, "labels": labels})
@@ -107,7 +135,10 @@ def make_handler(sample: Path, manifest_rows: list[dict]):
             except json.JSONDecodeError:
                 self._json(400, {"error": "bad json"})
                 return
-            err = validate_label(row, manifest)
+            try:
+                err = validate_label(row, manifest)
+            except (AttributeError, TypeError, ValueError, KeyError):
+                err = "Malformed label"
             if err:
                 self._json(400, {"error": err})
                 return
@@ -127,13 +158,16 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("sample", help="Sample folder holding manifest.jsonl")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--second-review", action="store_true")
     a = ap.parse_args()
     sample = Path(a.sample)
     rows = load_jsonl(sample / "manifest.jsonl")
+    if a.second_review:
+        rows = [r for r in rows if r.get("double_review")]
     if not rows:
         raise SystemExit(f"no manifest rows in {sample}")
-    server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(sample, rows))
-    print(f"Labelling {len(rows)} images: http://127.0.0.1:{a.port}/  (Ctrl+C to stop)")
+    server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(sample, rows, a.second_review))
+    print(f"Labelling {len(rows)} images: http://127.0.0.1:{server.server_port}/  (Ctrl+C to stop)", flush=True)
     server.serve_forever()
 
 
