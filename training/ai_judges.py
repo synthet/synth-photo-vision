@@ -71,7 +71,7 @@ def bridge(dist, folder, judge, action, model=None, value=None, claude_cap=None)
                 "GEMINI_API_KEY", "XAI_API_KEY"):
         env.pop(key, None)
     proc = subprocess.run(["node", str(BRIDGE)], input=json.dumps(data), text=True, capture_output=True,
-                          cwd=folder, env=env, timeout=180, check=True)
+                          cwd=folder, env=env, timeout=300, check=True)
     return json.loads(proc.stdout)
 
 

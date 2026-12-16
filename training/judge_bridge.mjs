@@ -12,6 +12,7 @@ if (validatePortableSchema(schema).length) throw Error("unsupported schema");
 const digest = schemaHash(schema);
 const accounting = {};
 const MAX_TOKENS = 8192; // Covers the model's thinking as well as the JSON reply.
+const CLI_TIMEOUT_MS = 240000; // Keep below the process limit in ai_judges.bridge().
 
 async function api(provider) {
   const openai = provider === "openai";
@@ -58,7 +59,7 @@ async function run() {
   const request = swarmRunInputSchema.parse({
     harnesses: [harness], transport, mode: "judge", files: ["frame.jpg"], dryRun,
     budgetUsd: judge === "claude" ? input.claudeCap : undefined,
-    model, timeoutMs: 120000, task: instructions + access + "\nJSON Schema:\n" + JSON.stringify(schema)
+    model, timeoutMs: CLI_TIMEOUT_MS, task: instructions + access + "\nJSON Schema:\n" + JSON.stringify(schema)
   });
   const response = await swarmRunRequest(request);
   const row = response.harnesses[0];
@@ -68,7 +69,8 @@ async function run() {
     const code = row?.error?.code ?? response.error?.code ?? row?.outcome;
     throw Error(/^[a-z_]{3,40}$/.test(code ?? "") ? code : "harness_failed");
   }
-  if (!dryRun) return JSON.parse(response.reply);
+  // Some models wrap the JSON in one code block. Anything else around it is still refused.
+  if (!dryRun) return JSON.parse(response.reply.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/, "$1"));
 }
 
 try {

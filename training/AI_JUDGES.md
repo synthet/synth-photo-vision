@@ -60,7 +60,8 @@ providers' quota. One bounded example for the first three frames follows.
 
 The swarm's zero-tool swarm_structured input has no image field. The bridge uses the
 image-bearing swarmRunRequest in judge mode plus validatePortableSchema, providerSchema
-and validateAgainst from the same swarm build. CLI/ACP replies must be plain JSON;
+and validateAgainst from the same swarm build. CLI/ACP replies must be plain JSON, alone or
+in a single code block, and arrive within four minutes;
 direct APIs also get a provider-native schema. Each reply must satisfy the original
 schema, pass geometry checks and echo its own visual code. All calls are independent.
 

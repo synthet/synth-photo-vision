@@ -333,3 +333,39 @@ def test_judges_run_in_their_own_git_folder(tmp_path, monkeypatch, live):
         sys.argv.remove("--authorized-export-and-cost")
     ai.main()
     assert roots and all(roots)
+
+
+VALID = json.dumps(vote())
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires node")
+@pytest.mark.parametrize("reply,accepted", [
+    (VALID, True),
+    (f"```json\n{VALID}\n```\n", True),
+    (f"```\n{VALID}\n```", True),
+    (f"Here is the answer:\n```json\n{VALID}\n```", False),
+    (f"```json\n{VALID}\n```\n```json\n{VALID}\n```", False),
+    ('```json\n{"presence": "maybe"}\n```', False),
+])
+def test_cli_reply_in_one_code_block_is_accepted(tmp_path, monkeypatch, reply, accepted):
+    """A stand-in swarm returns the reply text and reports the time limit it was given."""
+    dist = tmp_path/"dist"
+    (dist/"services").mkdir(parents=True)
+    (dist/"tools").mkdir()
+    (dist/"package.json").write_text('{"type":"module"}')
+    (dist/"services/structuredOutput.js").write_text("""
+export const validatePortableSchema = () => [], providerSchema = s => s, schemaHash = () => "d";
+export const validateAgainst = (schema, v) => schema.properties.presence.enum.includes(v.presence) ? [] : ["presence"];
+""")
+    (dist/"tools/swarmRun.js").write_text("""
+export const swarmRunInputSchema = {parse: x => x};
+export const swarmRunRequest = async r => ({ok: true, reply: %s,
+  harnesses: [{id: r.harnesses[0], transport: r.transport, ok: true, costUsd: r.timeoutMs / 1000}]});
+""" % json.dumps(reply))
+    limits = []
+    real = subprocess.run
+    monkeypatch.setattr(ai.subprocess, "run", lambda *a, **k: limits.append(k["timeout"]) or real(*a, **k))
+    result = ai.bridge(dist, tmp_path, "claude", "authorized")
+    assert result.get("value") == (vote() if accepted else None)
+    assert ("failure" in result) is not accepted
+    assert result["costUsd"] == 240 < limits[0]
