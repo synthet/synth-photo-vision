@@ -14,6 +14,7 @@ Proposals in this folder describe candidate behavior and evaluation work. They a
 
 | Document | Description |
 |----------|-------------|
+| [retraining-campaign.md](retraining-campaign.md) | Field pilot, independent human reviews, evidence export and training gates |
 | [bird-eye-retraining-2026-09-27.md](bird-eye-retraining-2026-09-27.md) | Recall-first retraining for both v0 models: data audits, independent holdout, controlled experiments, and release gates |
 | [bird-eye-next-actions-2026-10-05.md](bird-eye-next-actions-2026-10-05.md) | Current next actions after photo-path verification and the reviewed-negative manifest |
 | [llm-cli-retraining-judges.md](llm-cli-retraining-judges.md) | Backend CLI vision judges for blind label audits, missed-bird/eye review, structured consensus, and candidate quality gates |

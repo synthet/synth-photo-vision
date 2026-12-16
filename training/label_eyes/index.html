@@ -34,6 +34,11 @@
   <div id="meta" class="muted"></div>
   <div id="progress" class="muted"></div>
   <div id="status"></div>
+  <section id="blind" hidden>
+    <b>Bird's own left first, then right.</b> Mark unknown if uncertain.
+    <p>J + drag for head. I sets subject ID across a burst. X confirms bird-free after checking the original.</p>
+    <div id="burst"></div>
+  </section>
   <div id="birds"></div>
   <div>
     <button id="prev">◀ Prev <kbd>P</kbd></button>
@@ -44,7 +49,7 @@
   <ul class="muted">
     <li>Every bird needs a box. Detector boxes are pre-filled; check them.</li>
     <li>Click a box (or its row) to select the bird. The yellow box is selected.</li>
-    <li>Click on the image to place a <b>visible</b> eye for the selected bird (order doesn't matter, max 2).</li>
+    <li>Click to place a visible eye. Max 2 per bird.</li>
     <li><kbd>H</kbd> next empty eye slot = hidden (turned away / covered). <kbd>R</kbd> = unresolvable
       (can't see at this size). <kbd>K</kbd> = unknown.</li>
     <li><kbd>C</kbd> toggle "closed" on the selected bird's visible eyes.</li>
@@ -78,7 +83,29 @@ async function init() {
 function load(i) {
   idx = Math.max(0, Math.min(images.length - 1, i));
   const m = cur(), saved = labels[m.image_id];
-  state = saved ? JSON.parse(JSON.stringify({excluded:!!saved.excluded, birds:saved.birds || []})) : fromManifest(m);
+  state = saved ? structuredClone(saved) : fromManifest(m);
+  document.getElementById("blind").hidden = m.kind !== "blind";
+  const panel = document.getElementById("burst");
+  panel.replaceChildren();
+  if (m.burst_id) {
+    panel.append(m.burst_id + " · 5 best, 1 worst. Equal grades tie.");
+    for (const peer of images.filter(x => x.burst_id === m.burst_id)) {
+      const thumb = new Image(90);
+      thumb.src = "/img/" + peer.image_id;
+      thumb.style.border = peer === m ? "2px solid gold" : "2px solid transparent";
+      thumb.title = peer.image_id + " · Open reference in new tab";
+      thumb.onclick = () => window.open(thumb.src, "_blank", "noopener");
+      panel.append(thumb);
+    }
+    for (const key of ["sharpness", "keeper"]) {
+      const select = document.createElement("select");
+      for (const value of ["", "5","4","3","2","1","unknown","unusable"])
+        select.add(new Option(value || "Choose", value));
+      select.value = state[key] || "";
+      select.onchange = () => { state[key] = select.value; select.blur(); };
+      panel.append(document.createElement("br"), key + " ", select);
+    }
+  }
   sel = 0; boxMode = false; drawing = null;
   img = new Image(); img.onload = () => { fit(); render(); }; img.src = `/img/${m.image_id}`;
   render();
@@ -100,6 +127,7 @@ function render() {
     state.birds.forEach((b, i) => {
       ctx.strokeStyle = i === sel ? getCss("--sel") : getCss("--box"); ctx.lineWidth = lw*(i===sel?1.5:1);
       ctx.strokeRect(b.bbox[0], b.bbox[1], b.bbox[2]-b.bbox[0], b.bbox[3]-b.bbox[1]);
+      if (b.head) ctx.strokeRect(b.head[0], b.head[1], b.head[2]-b.head[0], b.head[3]-b.head[1]);
       ctx.fillStyle = ctx.strokeStyle; ctx.font = `${14/view.s}px system-ui`;
       ctx.fillText(String(i+1), b.bbox[0] + 3/view.s, b.bbox[1] + 15/view.s);
       b.eyes.forEach(e => { if (e.state !== "visible") return;
@@ -115,7 +143,7 @@ function render() {
   }
   document.getElementById("title").textContent = `${m.image_id} (${idx+1}/${images.length})`;
   document.getElementById("meta").textContent =
-    `${m.kind === "bird" ? "bird frame" : "verified no-bird frame"} · ${m.body} · ${m.year}` +
+    `${m.kind === "blind" ? (state.no_bird ? "Confirmed empty" : "Blind review") : m.kind === "bird" ? "bird frame" : "verified no-bird frame"} · ${m.body} · ${m.year}` +
     (m.size_stratum ? ` · ${m.size_stratum}` : "") + (boxMode ? " · BOX MODE: drag to draw" : "");
   const n = images.filter(x => labels[x.image_id]).length;
   document.getElementById("progress").textContent = `${n} of ${images.length} labelled`;
@@ -127,6 +155,10 @@ function render() {
     b.eyes.map((e, k) => `<span class="slot">eye ${k+1}: ${e.state ? e.state + (e.closed ? " (closed)" : "") :
       '<span class="warn">—</span>'}</span>`).join("") + `</div>`).join("");
   el.querySelectorAll(".bird").forEach(d => d.onclick = () => { sel = +d.dataset.i; render(); });
+  if (m.kind === "blind") el.querySelectorAll(".bird").forEach((d,i) => {
+    d.append(" · ID " + state.birds[i].id);
+    d.querySelectorAll(".slot").forEach((s,k) => s.textContent = s.textContent.replace(/^eye \d/, k ? "Right" : "Left"));
+  });
 }
 function getCss(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
 function status(msg, cls) { const s = document.getElementById("status"); s.textContent = msg; s.className = cls || ""; }
@@ -143,17 +175,25 @@ function undoEye() { const b = state.birds[sel]; if (!b) return;
 
 async function save(advance) {
   const m = cur();
+  if (!img.complete || !img.width) { status("Wait for the image to load.", "warn"); return false; }
   if (!state.excluded) for (const [i, b] of state.birds.entries())
     if (b.eyes.some(e => !e.state)) { sel = i; render(); status(`Bird ${i+1}: fill both eye slots first.`, "warn"); return false; }
   const row = { image_id:m.image_id, rendition_sha256:m.rendition_sha256, excluded:state.excluded,
     birds: state.excluded ? [] : state.birds.map(b => ({ id:b.id, source:b.source,
       bbox:b.bbox.map(v => Math.round(Math.max(0, v)*10)/10), eyes:b.eyes })) };
+  if (m.kind === "blind") {
+    Object.assign(row, {no_bird:!!state.no_bird, sharpness:state.sharpness, keeper:state.keeper});
+    row.birds.forEach((b,i) => {
+      b.head = state.birds[i].head;
+      b.eyes.forEach((eye,j) => eye.side = j ? "right" : "left");
+    });
+  }
   row.birds.forEach(b => { b.bbox[2] = Math.min(b.bbox[2], m.width); b.bbox[3] = Math.min(b.bbox[3], m.height); });
   const r = await fetch("/api/label", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(row)});
   const d = await r.json();
   if (!r.ok) { status(`Not saved: ${d.error}`, "warn"); return false; }
   labels[m.image_id] = row; status(`Saved ${m.image_id} (${d.labelled} labelled)`, "ok");
-  if (advance) load(idx + 1);
+  if (advance && cur() === m) load(idx + 1);
   return true;
 }
 
@@ -179,9 +219,19 @@ window.addEventListener("mouseup", () => {
   if (drawing) {
     const x0 = Math.min(drawing.x0, drawing.x1), x1 = Math.max(drawing.x0, drawing.x1);
     const y0 = Math.min(drawing.y0, drawing.y1), y1 = Math.max(drawing.y0, drawing.y1);
+    const head = boxMode === "head";
     drawing = null; boxMode = false;
     if (x1 - x0 > 3 && y1 - y0 > 3) {
-      state.birds.push({id:`bird-${state.birds.length + 1}-h`, source:"human", bbox:[x0, y0, x1, y1], eyes:blankEyes()});
+      if (head) {
+        const m = cur(), box = [Math.max(0,x0), Math.max(0,y0), Math.min(m.width,x1), Math.min(m.height,y1)];
+        if (box[0] >= box[2] || box[1] >= box[3]) status("Head box is outside the image.", "warn");
+        else if (state.birds[sel]) state.birds[sel].head = box;
+        render(); return;
+      }
+      state.no_bird = false;
+      let n = state.birds.length + 1;
+      while (state.birds.some(b => b.id === `bird-${n}-h`)) n++;
+      state.birds.push({id:`bird-${n}-h`, source:"human", bbox:[x0, y0, x1, y1], eyes:blankEyes()});
       sel = state.birds.length - 1; state.excluded = false;
     }
     render();
@@ -192,6 +242,7 @@ cv.addEventListener("wheel", e => {
   const f = e.deltaY < 0 ? 1.2 : 1/1.2; view.x = mx - (mx - view.x)*f; view.y = my - (my - view.y)*f; view.s *= f; render();
 }, {passive:false});
 window.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || !state) return;
   if (e.key === " ") { space = true; e.preventDefault(); return; }
   const k = e.key.toLowerCase();
   if (k === "enter") { save(true); }
@@ -205,7 +256,11 @@ window.addEventListener("keydown", e => {
       const on = !v.every(x => x.closed); v.forEach(x => { x.closed = on; }); render(); } }
   else if (k === "delete" || k === "backspace") { if (state.birds[sel]) { state.birds.splice(sel, 1); sel = 0; render(); } }
   else if (k === "b") { boxMode = true; render(); }
-  else if (k === "x") { state.birds = []; state.excluded = false; render(); }
+  else if (k === "j" && cur().kind === "blind" && state.birds[sel]) { boxMode = "head"; render(); }
+  else if (k === "i" && cur().kind === "blind" && state.birds[sel]) {
+    const b = state.birds[sel]; b.id = prompt("Subject ID", b.id)?.trim() || b.id; render();
+  }
+  else if (k === "x") { state.birds = []; state.no_bird = true; state.excluded = false; render(); }
   else if (k === "e") { state.excluded = !state.excluded; render(); }
   else if (k === "0") { fit(); render(); }
   else if (k === "tab") { e.preventDefault(); if (state.birds.length) { sel = (sel + 1) % state.birds.length; render(); } }
