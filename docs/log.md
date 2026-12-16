@@ -4,6 +4,10 @@ Append-only. One line per wiki restructure, newest under the current month.
 Format: `- YYYY-MM-DD: <verb> — <details and paths>` (verbs: `created`, `updated`, `ingested`,
 `lint-fixed`, `reorganized`).
 
+## 2026-12
+
+- 2026-12-16: created — [reports/detector-size-and-ai-judges-2026-12-16.md](reports/detector-size-and-ai-judges-2026-12-16.md): 640, 960 and merged detector passes on all three labelled field samples, and the three-judge AI panel scored on the calibration sample; linked from [reports/INDEX.md](reports/INDEX.md) and the 15 December resolution report.
+
 ## 2026-09
 
 - 2026-09-27: updated — [reports/teacher-pseudo-labels-v0-2026-09-25.md](reports/teacher-pseudo-labels-v0-2026-09-25.md): `bird_detect_v1` result on the #377 cohort (recall on v0 misses 0% -> 81%, v0 false positives halved); Hub model card `hf/bird-detect-v0/README.md` documents v0 and v1.
