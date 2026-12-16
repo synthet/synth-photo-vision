@@ -10,6 +10,8 @@ okf_version: 0.1
 
 # Detector resolution on the confirmation sample
 
+**Follow-up:** [16 December, all three labelled samples](detector-size-and-ai-judges-2026-12-16.md).
+
 **Keep 640.** At 960 the detector missed four fewer small birds overall, but lost
 two of the 29 birds matched at 640. That loss of 6.9% exceeds the 2% limit.
 False eyes also increased on bird-free frames. This is a diagnostic on reused
