@@ -28,16 +28,24 @@ affects every detector number below:
 
 - **640 false eyes are inflated.** A frame where 640 fired by mistake was likelier to be kept.
 - **640 recall is inflated too.** Frames whose birds both detectors missed never entered the samples.
-- **Label boxes started from detector boxes,** so box agreement favours the detectors.
+- **Most label boxes started from detector boxes** (166 of 193; 27 were drawn by hand), so box
+  agreement favours the detectors.
 
-The samples share no source photo, but they do share shooting days (19 to 28 per pair).
-They are not independent of each other or of the
+**Not every labelled frame is scored.** The three samples hold 381 labelled frames. 69 were
+dropped because their only labelled subjects are not birds: 4 from the confirmation sample,
+2 from the calibration sample and 63 of 147 from the November sample. The 640 detector had
+a box on 61 of them when the samples were drawn. Leaving them out works the other way from
+the first point above: it lowers the counts of boxes that match no bird, and the false-eye
+rows say nothing about eyes placed on other animals. That was not measured here.
+
+The samples share no source photo, but the scored frames do share shooting days (10 to 17
+per pair). They are not independent of each other or of the
 [15 December run](detector-resolution-2026-12-15.md).
 
 ## Detector size
 
-All three labelled field samples were used: 312 frames, 253 shooting days, 193 birds and
-167 visible eyes. The detector was `bird_detect_v1` at confidence 0.25, followed by
+The scored frames of all three labelled field samples were used: 312 frames, 253 shooting
+days, 193 birds and 167 visible eyes. The detector was `bird_detect_v1` at confidence 0.25, followed by
 `eye_pose_v0` on a 640 crop with 25% padding and eye floor 0.8. Boxes match at IoU 0.5.
 Small means a labelled box below 4% of the image.
 
@@ -67,16 +75,26 @@ shooting-day bootstrap draws (seed 42):
 
 ### What the sample selection does to these numbers
 
-| Subset | 640 | 960 | Merged |
+"Fired" means that the detector reported a bird when the sample was drawn.
+
+| Bird-free frames with a false eye | 640 | 960 | Merged |
 |---|---:|---:|---:|
-| False eyes, bird-free frames a detector had selected | 62/93 | 57/93 | 66/93 |
-| False eyes, verified bird-free frames | 10/69 | 13/69 | 13/69 |
-| Matched birds, frames where RTMDet also fired | 121/177 | 140/177 | 139/177 |
+| Selected because a detector fired | 62/93 | 57/93 | 66/93 |
+| Verified bird-free, a detector fired | 10/28 | 10/28 | 10/28 |
+| Verified bird-free, neither fired | 0/41 | 3/41 | 3/41 |
+
+| Matched birds | 640 | 960 | Merged |
+|---|---:|---:|---:|
+| Frames where both detectors fired | 121/156 | 132/156 | 131/156 |
+| Frames where only RTMDet fired | 0/21 | 8/21 | 8/21 |
+| Frames where only 640 fired | 15/16 | 15/16 | 16/16 |
 
 - **There is no evidence that 960 reduces false eyes.** The small drop comes only from
-  frames a detector had selected. On the verified frames 960 has three more.
-- **The recall gain is not explained by 640 picking the frames.** The whole net gain of 19
-  birds is in frames where RTMDet fired too.
+  frames selected because a detector fired. On the verified frames 960 has three more, all
+  where neither detector had fired.
+- **The recall gain is not explained by 640 picking the frames.** The net gain of 19 birds
+  is 11 where both detectors fired and 8 where only RTMDet did. RTMDet alone would have
+  selected all of those frames.
 
 ### Reading
 
@@ -119,9 +137,12 @@ frames: 54 with birds and 78 without. Abstentions and failed calls count as miss
 
 | Judge | Failures |
 |---|---|
-| Codex | 3 refused by the account limit |
+| Codex | 3 recorded as `harness_unavailable` |
 | Antigravity | 1 timeout, 1 rejected answer, 1 cut off by a restart |
 | Claude | 1 rejected answer |
+
+The run's own record gives only that general code for Codex. Codex's session logs show the
+cause: exactly three sessions, at that point in the run, ended with a usage-limit message.
 
 Cut-off calls are never sent again. Claude reported a cost of $8.92. The other two judges
 report none.
@@ -132,7 +153,8 @@ report none.
 ## Reproduction
 
 - **Panel row:** `python -m training.benchmark_judges` on the calibration sample and the
-  finished run.
+  finished run, except the column for bird-free frames given a bird. That command does not
+  report it, so it comes from the separate script below.
 - **Judge and detector rows:** a separate script using the same `measure` function. It
   counts a closed eye as visible, as the panel does, and applies the 0.8 eye floor to the
   detector.
