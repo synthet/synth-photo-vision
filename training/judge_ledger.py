@@ -12,6 +12,7 @@ class Ledger:
         self.db = sqlite3.connect(path)
         self.limit = contract["max_calls"]
         self.retries = contract["retries"]
+        self.sent = 0
         encoded = json.dumps(contract, sort_keys=True)
         if resume:
             if self.db.execute("SELECT config FROM settings").fetchone() != (encoded,):
@@ -43,6 +44,7 @@ class Ledger:
             else:
                 if attempt:
                     time.sleep(2 ** attempt)
+                self.sent += 1
                 reply = invoke()
                 with self.db:
                     self.db.execute("UPDATE calls SET reply=? WHERE item=? AND judge=? AND attempt=?",
@@ -50,6 +52,11 @@ class Ledger:
             if reply.get("failure") not in {"rate_limited", "transient"}:
                 break
         return reply
+
+    def settle(self):
+        """Close calls a stopped run left open. They stay counted and are never sent again."""
+        with self.db:
+            self.db.execute("UPDATE calls SET reply=? WHERE reply IS NULL", (json.dumps(dict(failure="unconfirmed")),))
 
     def verify(self, item, evidence):
         if not isinstance(item, str) or not item.strip():

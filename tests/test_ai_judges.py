@@ -9,7 +9,7 @@ import pytest
 
 from training import ai_judges as ai
 from training.machine_training import export
-from training.benchmark_judges import measure
+from training.benchmark_judges import benchmark, measure
 
 
 def vote(code="123456", shift=0):
@@ -142,10 +142,11 @@ globalThis.fetch = async (url, opts) => {
   const items = body.messages[0].content;
   const image = openai ? items[1].image_url.url.split(',')[1] : items[0].source.data;
   assert.equal(image, 'YWJj');
+  assert.ok((openai ? body.max_completion_tokens : body.max_tokens) >= 8192);
   const text = JSON.stringify({code:'123456',presence:'absent',birds:[],sharpness:0,keeper:0});
   return {ok:true, json: async () => openai
     ? {choices:[{finish_reason:'stop',message:{content:text}}]}
-    : {stop_reason:'end_turn',content:[{text}]}};
+    : {stop_reason:'end_turn',content:[{type:'thinking',thinking:'',signature:'s'},{type:'text',text}]}};
 };
 """, encoding="utf-8")
     (tmp_path/"frame.jpg").write_bytes(b"abc")
@@ -205,3 +206,92 @@ def test_benchmark_includes_abstentions_in_recall():
     result = measure(frames, {0: dict(status="pseudo", birds=[bird]), 1: dict(status="abstain")})
     assert result["bird_recall"] == result["pck05"] == result["abstention_rate"] == .5
     assert result["eye_precision"] == result["bird_precision"] == 1
+
+
+def batch_run(tmp_path, monkeypatch, reply, evaluation=False):
+    """Four one-bird frames and three fake judges. reply(call number) supplies each answer."""
+    monkeypatch.chdir(tmp_path)
+    sample = Path("data/field_eye_v1" if evaluation else "data/sample")
+    (sample/"renditions").mkdir(parents=True)
+    Path("agent-orchestrator/dist").mkdir(parents=True)
+    rows, labels = [], []
+    for i in range(4):
+        path = sample/f"renditions/{i}.jpg"
+        Image.new("RGB", (800, 400), (60*i, 0, 0)).save(path)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        rows.append(dict(image_id=f"f{i}", width=800, height=400, kind="bird" if evaluation else "blind",
+                         split="train", image_path=str(path), rendition_sha256=digest, group_id=f"day{i}",
+                         source_path=f"2024-01-0{i+1}/image.nef", source_sha256=str(i)*64))
+        labels.append(dict(image_id=f"f{i}", rendition_sha256=digest, reviewed=True, birds=[
+            dict(id="one", bbox=[80, 40, 480, 240], eyes=[dict(state="visible", x=160, y=80), dict(state="hidden")])]))
+    ai.write_jsonl_atomic(sample/"manifest.jsonl", rows)
+    ai.write_jsonl_atomic(sample/"labels.jsonl", labels)
+    ai.write_jsonl_atomic(sample/"subjects.jsonl", [dict(image_id=r["image_id"], bird_index=0, subject="bird") for r in rows])
+    calls = []
+
+    def simulated(*args, **kwargs):
+        calls.append(args[2])
+        return reply(len(calls))
+    monkeypatch.setattr(ai, "bridge", simulated)
+    monkeypatch.setattr(ai.secrets, "randbelow", lambda n: 123456)
+    argv = ["judges", str(sample), "--swarm", ".", "--limit", "4", "--retries", "1",
+            "--authorized-export-and-cost", "--out", "data/panel"]
+    monkeypatch.setattr(sys, "argv", argv + ["--benchmark"] * evaluation)
+    return sample, Path("data/panel"), calls
+
+
+@pytest.mark.parametrize("evaluation", [True, False])
+def test_interrupted_call_is_not_repeated_and_run_completes(tmp_path, monkeypatch, evaluation):
+    def reply(number):
+        if number == 5:
+            raise KeyboardInterrupt
+        return dict(value=vote())
+    sample, panel, calls = batch_run(tmp_path, monkeypatch, reply, evaluation)
+    with pytest.raises(KeyboardInterrupt):
+        ai.main()
+    sys.argv.append("--resume")
+    ai.main()
+    assert calls == JUDGES * 4
+    reports = ai.load_jsonl(panel/"panel.jsonl")
+    assert [r["status"] for r in reports] == ["pseudo"] * 4
+    assert reports[1]["evidence"]["codex"] == dict(failure="unconfirmed")
+    assert json.loads((panel/"usage.json").read_text())["calls"] == 12
+    if evaluation:
+        assert benchmark(sample, panel)["bird_recall"] == 1
+    else:
+        assert export(sample, panel, Path("data/train"), set()) == 4
+
+
+def test_frame_without_votes_abstains_and_batch_continues(tmp_path, monkeypatch):
+    silent = dict(failure="access_or_geometry")
+    _, panel, calls = batch_run(tmp_path, monkeypatch, lambda n: silent if 4 <= n <= 6 else dict(value=vote()))
+    ai.main()
+    assert len(calls) == 12
+    assert [r["status"] for r in ai.load_jsonl(panel/"panel.jsonl")] == ["pseudo", "abstain", "pseudo", "pseudo"]
+
+
+def test_outage_stops_the_batch_and_resume_moves_past_it(tmp_path, monkeypatch):
+    silent = dict(failure="harness_failed")
+    _, panel, calls = batch_run(tmp_path, monkeypatch, lambda n: silent if n <= 9 else dict(value=vote()))
+    with pytest.raises(SystemExit, match="no usable votes"):
+        ai.main()
+    assert len(calls) == 9
+    sys.argv.append("--resume")
+    ai.main()
+    assert len(calls) == 12
+    assert [r["status"] for r in ai.load_jsonl(panel/"panel.jsonl")] == ["abstain"] * 3 + ["pseudo"]
+
+
+def test_only_the_runner_closes_an_open_call(tmp_path):
+    contract = dict(max_calls=3, retries=1)
+    ledger = ai.Ledger(tmp_path, contract, False)
+    with pytest.raises(ZeroDivisionError):
+        ledger.call("f", "claude", lambda: 1/0)
+    ledger.close()
+    ledger = ai.Ledger(tmp_path, contract, True)
+    with pytest.raises(ValueError, match="unfinished"):
+        ledger.verify("f", {})
+    ledger.settle()
+    assert ledger.call("f", "claude", lambda: pytest.fail("sent twice")) == dict(failure="unconfirmed")
+    assert ledger.summary()["calls"] == 1
+    ledger.close()

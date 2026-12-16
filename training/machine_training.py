@@ -1,4 +1,7 @@
-"""Export only consensus positives to an isolated detector and masked pose packet."""
+"""Export only consensus positives to an isolated detector and masked pose packet.
+
+Not for training: AI labels are evaluation evidence only. See docs/guides/TEACHER_PSEUDO_LABELS.md.
+"""
 import argparse
 import hashlib
 import json

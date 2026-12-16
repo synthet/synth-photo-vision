@@ -5,6 +5,9 @@ It needs no clicks, reference labels, or human tie-breaks. It writes AI evidence
 private directory and exits. An abstention ends that item's processing. Never merge panel
 outputs into reviewed truth, the historical evaluation sets or an owner-label file.
 
+**Evaluation only.** Never train on panel output. The [teacher rules](../docs/guides/TEACHER_PSEUDO_LABELS.md#rules)
+forbid proprietary models' outputs as labels, and the owner kept that rule for this panel on 2026-12-15.
+
 ## Preview
 
 Run from the vision checkout with Python, Pillow 10.1+, NumPy, Node and a built
@@ -70,10 +73,13 @@ A rating is a model preference and cannot establish the owner's keeper choice.
 
 - contract.json records schema, prompt, requested models, batch and manifest digest.
 - panel.jsonl records one result per completed frame, accepted votes and typed failures.
-  The run stops after a frame with no valid judge replies to avoid burning quota.
-  Use the identical invocation with `--resume`. The SQLite ledger replays saved
-  successes and failures. Unconfirmed calls block resume to prevent duplicate billing.
-  A run that stopped on all failures needs a diagnosed fix and a fresh directory.
+  A frame with no valid judge replies abstains. Three such frames in a row stop the run
+  to avoid burning quota. After fixing the cause, use the identical invocation with
+  `--resume`. The SQLite ledger replays saved successes and failures, so the frames that
+  stopped the run stay abstained and the batch continues after them. A call cut off by a
+  crash or Ctrl+C is recorded as an `unconfirmed` failure. It still counts toward the
+  call limit and is never sent again, because it may have been billed. Never resume a
+  run that is still going.
 - pseudo.jsonl is written on normal completion. It contains only machine consensus
   with reviewed=false. Positive rows include class-zero normalized yolo_boxes.
   Absence is evidence only. Never turn it into an empty training label automatically.
@@ -84,12 +90,13 @@ Set `--max-calls` to limit total provider attempts including Jev and retries.
 The default covers the selected batch with zero retries. `--retries 1` or
 `--retries 2` retries only explicit transient or rate-limit failures with backoff.
 Every attempt is reserved before dispatch. The original contract and call limit
-apply across resumes. A smaller cap can stop midway through a frame.
+apply across resumes. A smaller cap can stop midway through a frame, and
+a run that reaches its cap cannot be resumed with a larger one.
 Use `--claude-cap` for a Claude CLI dollar limit per call. usage.json includes
 reported USD and the count of unpriced calls. Raw API token counts are retained
 where returned. There is no cross-provider spending guarantee.
 
-## Historical validation and training inputs
+## Historical validation
 
 The `--benchmark` switch allows a separate run on field_eye_v1,
 field_eye_confirm_v1 or field_eye_calib_v1 with its own explicit photo and quota
@@ -99,16 +106,17 @@ the task. Score a completed benchmark locally with
 This uses the historical bird-only exclusions, IoU 0.5, and side-independent
 eye matching within 5% of the bird diagonal. Abstentions remain in recall.
 
-For a completed training panel use
-`python -m training.machine_training data/pilot_v2b data/panel_001 data/machine_001 --promotion PATH_TO_PROMOTION_CSV`.
-This rechecks the manifest, protected dates, vote geometry and consensus.
+### Machine export, not for training
+
+`training/machine_training.py` can package a completed panel as detector and pose targets.
+It stays unused under the evaluation-only rule above. Changing that needs an owner decision.
+The export rechecks the manifest, protected dates, vote geometry and consensus.
 A larger bird count from any valid judge vetoes incomplete supervision.
 The fresh output contains detector positives and a separate six-point
 partial_pose.jsonl with image-pixel targets and annotation_known masks.
 Unknown and unresolved points are masked. Hidden points supervise absence.
 Never pass these targets through a stock pose trainer that drops the mask.
-Keep the machine packet out of human evaluation and independently calibrate
-label quality before enabling a training run.
+Keep any machine packet out of human evaluation.
 
 Test locally with `python -m pytest tests/test_ai_judges.py`. Tests use synthetic
 frames and mocked provider replies. Integration tests require the adjacent built swarm.

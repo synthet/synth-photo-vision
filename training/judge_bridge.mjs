@@ -11,6 +11,7 @@ const { schema, judge, model, instructions } = input;
 if (validatePortableSchema(schema).length) throw Error("unsupported schema");
 const digest = schemaHash(schema);
 const accounting = {};
+const MAX_TOKENS = 8192; // Covers the model's thinking as well as the JSON reply.
 
 async function api(provider) {
   const openai = provider === "openai";
@@ -19,12 +20,12 @@ async function api(provider) {
   const data = readFileSync("frame.jpg").toString("base64");
   const format = { type: "json_schema", schema: providerSchema(schema) };
   const body = openai ? {
-    model, store: false, max_completion_tokens: 2048,
+    model, store: false, max_completion_tokens: MAX_TOKENS,
     messages: [{ role: "user", content: [{ type: "text", text: instructions },
       { type: "image_url", image_url: { url: "data:image/jpeg;base64," + data } }] }],
     response_format: { type: "json_schema", json_schema: { name: "bird", strict: true, schema: format.schema } }
   } : {
-    model, max_tokens: 2048, output_config: { format },
+    model, max_tokens: MAX_TOKENS, output_config: { format },
     messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data } },
       { type: "text", text: instructions }] }]
   };
@@ -39,7 +40,7 @@ async function api(provider) {
   accounting.usage = result.usage;
   if (openai ? result.choices[0].finish_reason !== "stop" : result.stop_reason !== "end_turn")
     throw Error("incomplete response");
-  return JSON.parse(openai ? result.choices[0].message.content : result.content[0].text);
+  return JSON.parse(openai ? result.choices[0].message.content : result.content.find(b => b.type === "text").text);
 }
 
 async function run() {
