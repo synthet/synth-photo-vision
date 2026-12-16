@@ -1,4 +1,5 @@
 """Persist a reservation before every provider call, including retries and Jev."""
+from collections import Counter
 import json
 import sqlite3
 import time
@@ -12,7 +13,7 @@ class Ledger:
         self.db = sqlite3.connect(path)
         self.limit = contract["max_calls"]
         self.retries = contract["retries"]
-        self.sent = 0
+        self.sent = Counter()
         encoded = json.dumps(contract, sort_keys=True)
         if resume:
             if self.db.execute("SELECT config FROM settings").fetchone() != (encoded,):
@@ -44,7 +45,7 @@ class Ledger:
             else:
                 if attempt:
                     time.sleep(2 ** attempt)
-                self.sent += 1
+                self.sent[judge] += 1
                 reply = invoke()
                 with self.db:
                     self.db.execute("UPDATE calls SET reply=? WHERE item=? AND judge=? AND attempt=?",

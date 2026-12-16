@@ -10,7 +10,7 @@ forbid proprietary models' outputs as labels, and the owner kept that rule for t
 
 ## Preview
 
-Run from the vision checkout with Python, Pillow 10.1+, NumPy, Node and a built
+Run from the vision checkout with Python, Pillow 10.1+, NumPy, Git, Node and a built
 `synthet-agent-swarm/agent-orchestrator/dist`. The pilot workstation uses the following commands.
 
 ```powershell
@@ -73,10 +73,10 @@ A rating is a model preference and cannot establish the owner's keeper choice.
 
 - contract.json records schema, prompt, requested models, batch and manifest digest.
 - panel.jsonl records one result per completed frame, accepted votes and typed failures.
-  A frame with no valid judge replies abstains. Three such frames in a row stop the run
-  to avoid burning quota. After fixing the cause, use the identical invocation with
-  `--resume`. The SQLite ledger replays saved successes and failures, so the frames that
-  stopped the run stay abstained and the batch continues after them. A call cut off by a
+  A frame with no valid judge replies abstains. If one judge fails on three frames in a
+  row, the run stops to avoid burning quota. After fixing the cause, use the identical
+  invocation with `--resume`. The SQLite ledger replays saved successes and failures, so
+  those failures stay and the batch continues after them. A call cut off by a
   crash or Ctrl+C is recorded as an `unconfirmed` failure. It still counts toward the
   call limit and is never sent again, because it may have been billed. Never resume a
   run that is still going.

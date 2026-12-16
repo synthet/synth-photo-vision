@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 from PIL import Image
@@ -74,7 +75,7 @@ def test_unattended_run_isolated_and_veto(tmp_path, monkeypatch):
 
     def simulated(dist, folder, judge, action, model=None):
         calls.append(action)
-        assert [p.name for p in Path(folder).iterdir()] == ["frame.jpg"]
+        assert {p.name for p in Path(folder).iterdir()} == {".git", "frame.jpg"}
         with Image.open(Path(folder)/"frame.jpg") as im:
             assert not im.getexif()
             if action == "authorized":
@@ -273,7 +274,7 @@ def test_frame_without_votes_abstains_and_batch_continues(tmp_path, monkeypatch)
 def test_outage_stops_the_batch_and_resume_moves_past_it(tmp_path, monkeypatch):
     silent = dict(failure="harness_failed")
     _, panel, calls = batch_run(tmp_path, monkeypatch, lambda n: silent if n <= 9 else dict(value=vote()))
-    with pytest.raises(SystemExit, match="no usable votes"):
+    with pytest.raises(SystemExit, match="claude failed on 3 frames in a row"):
         ai.main()
     assert len(calls) == 9
     sys.argv.append("--resume")
@@ -295,3 +296,40 @@ def test_only_the_runner_closes_an_open_call(tmp_path):
     assert ledger.call("f", "claude", lambda: pytest.fail("sent twice")) == dict(failure="unconfirmed")
     assert ledger.summary()["calls"] == 1
     ledger.close()
+
+
+def test_one_broken_judge_stops_the_batch(tmp_path, monkeypatch):
+    broken = dict(failure="harness_unavailable")
+    _, panel, calls = batch_run(tmp_path, monkeypatch, lambda n: broken if n % 3 == 2 else dict(value=vote()))
+    with pytest.raises(SystemExit, match="codex failed on 3 frames in a row"):
+        ai.main()
+    assert len(calls) == 9
+    assert [r["status"] for r in ai.load_jsonl(panel/"panel.jsonl")] == ["pseudo"] * 3
+    sys.argv.append("--resume")
+    ai.main()
+    assert len(calls) == 12
+
+
+def test_scattered_failures_do_not_stop_the_batch(tmp_path, monkeypatch):
+    broken = dict(failure="timeout")
+    _, panel, calls = batch_run(tmp_path, monkeypatch, lambda n: broken if n in (2, 5, 11) else dict(value=vote()))
+    ai.main()
+    assert len(calls) == 12
+    assert len(ai.load_jsonl(panel/"panel.jsonl")) == 4
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_judges_run_in_their_own_git_folder(tmp_path, monkeypatch, live):
+    """codex exec refuses a folder that is not inside a git repository."""
+    roots = []
+
+    def simulated(dist, folder, *args, **kwargs):
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True)
+        roots.append(top.returncode == 0 and Path(top.stdout.strip()).samefile(folder))
+        return dict(value=vote())
+    batch_run(tmp_path, monkeypatch, None)
+    monkeypatch.setattr(ai, "bridge", simulated)
+    if not live:
+        sys.argv.remove("--authorized-export-and-cost")
+    ai.main()
+    assert roots and all(roots)
