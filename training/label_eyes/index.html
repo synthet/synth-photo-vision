@@ -223,11 +223,15 @@ window.addEventListener("mouseup", () => {
     drawing = null; boxMode = false;
     if (x1 - x0 > 3 && y1 - y0 > 3) {
       if (head) {
-        if (state.birds[sel]) state.birds[sel].head = [x0,y0,x1,y1];
+        const m = cur(), box = [Math.max(0,x0), Math.max(0,y0), Math.min(m.width,x1), Math.min(m.height,y1)];
+        if (box[0] >= box[2] || box[1] >= box[3]) status("Head box is outside the image.", "warn");
+        else if (state.birds[sel]) state.birds[sel].head = box;
         render(); return;
       }
       state.no_bird = false;
-      state.birds.push({id:`bird-${state.birds.length + 1}-h`, source:"human", bbox:[x0, y0, x1, y1], eyes:blankEyes()});
+      let n = state.birds.length + 1;
+      while (state.birds.some(b => b.id === `bird-${n}-h`)) n++;
+      state.birds.push({id:`bird-${n}-h`, source:"human", bbox:[x0, y0, x1, y1], eyes:blankEyes()});
       sel = state.birds.length - 1; state.excluded = false;
     }
     render();
