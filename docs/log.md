@@ -6,6 +6,7 @@ Format: `- YYYY-MM-DD: <verb> — <details and paths>` (verbs: `created`, `updat
 
 ## 2026-12
 
+- 2026-12-16: updated — [guides/TEACHER_PSEUDO_LABELS.md](guides/TEACHER_PSEUDO_LABELS.md#rules) and the judge guide: owner decision that frames where Claude and Codex fully agree may be used for training; Antigravity output stays evaluation only
 - 2026-12-16: created — [reports/detector-size-and-ai-judges-2026-12-16.md](reports/detector-size-and-ai-judges-2026-12-16.md): 640, 960 and merged detector passes on all three labelled field samples, and the three-judge AI panel scored on the calibration sample; linked from [reports/INDEX.md](reports/INDEX.md) and the 15 December resolution report.
 
 ## 2026-09

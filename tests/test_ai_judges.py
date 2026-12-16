@@ -83,9 +83,9 @@ def test_unattended_run_isolated_and_veto(tmp_path, monkeypatch):
         return dict(value=vote())
     monkeypatch.setattr(ai, "bridge", simulated)
     monkeypatch.setattr(ai.secrets, "randbelow", lambda n: 123456)
-    monkeypatch.setattr(sys, "argv", ["judges", str(sample), "--swarm", "."])
+    monkeypatch.setattr(sys, "argv", ["judges", str(sample), "--swarm", ".", "--judges", "claude", "codex"])
     ai.main()
-    assert calls == ["probe"] * 3
+    assert calls == ["probe"] * 2
     sys.argv.extend(["--authorized-export-and-cost", "--out", "data/first"])
     ai.main()
     result = json.loads(Path("data/first/pseudo.jsonl").read_text())
@@ -169,6 +169,88 @@ def test_disputed_extra_bird_is_never_background():
     assert ai.consensus(panel, JUDGES, ROW)["reason"] == "possible_missed_bird"
 
 
+def machine_run(tmp_path, monkeypatch, frames, judges=("claude", "codex"), jev=()):
+    """Run the panel on fake frames. Each frame maps a judge to its vote."""
+    monkeypatch.chdir(tmp_path)
+    sample = Path("data/sample")
+    (sample/"renditions").mkdir(parents=True)
+    rows = []
+    for i in range(len(frames)):
+        path = sample/f"renditions/{i}.jpg"
+        Image.new("RGB", (800, 400), (60*i, 0, 0)).save(path)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        rows.append(dict(image_id=str(i), width=800, height=400, kind="blind", split="train",
+                         image_path=str(path), rendition_sha256=digest, source_sha256=f"{i:064d}",
+                         source_path=f"2024-01-0{i+1}/image.nef", group_id=f"day{i}"))
+    ai.write_jsonl_atomic(sample/"manifest.jsonl", rows)
+    Path("agent-orchestrator/dist").mkdir(parents=True)
+    queue = [frame[j] for frame in frames for j in judges]
+    monkeypatch.setattr(ai, "bridge", lambda *args, **kw: dict(value=queue.pop(0)))
+    monkeypatch.setattr(ai.secrets, "randbelow", lambda n: 123456)
+    monkeypatch.setattr(sys, "argv", ["judges", str(sample), "--swarm", ".", "--limit", str(len(frames)),
+                                      "--out", "data/run", "--authorized-export-and-cost", "--judges", *judges]
+                        + ["--jev-home", "."] * bool(jev))
+    support = list(jev)
+    monkeypatch.setattr(ai, "jev", lambda *args: dict(support=support.pop(0)))
+    ai.main()
+    return sample, Path("data/run")
+
+
+ABSENT = dict(vote(), presence="absent", birds=[])
+
+
+def test_training_export_keeps_agreed_frames_only(tmp_path, monkeypatch):
+    unsure = dict(ABSENT, presence="uncertain")
+    sample, run = machine_run(tmp_path, monkeypatch, [
+        dict(claude=vote(), codex=vote()), dict(claude=ABSENT, codex=ABSENT),
+        dict(claude=vote(), codex=ABSENT), dict(claude=vote(), codex=unsure)])
+    assert export(sample, run, Path("data/train"), set()) == 2
+    rows = ai.load_jsonl(Path("data/train/partial_pose.jsonl"))
+    assert [r["image_id"] for r in rows] == ["0", "1"]
+    assert all(r["origin"] == "ai_panel" and r["reviewed"] is False and r["permitted_use"] == "training"
+               and r["judges"] == ["claude", "codex"] for r in rows)
+    assert len(rows[0]["targets"]) == 1 and rows[1]["targets"] == []
+    assert Path("data/train/labels/0.txt").read_text().strip()
+    assert Path("data/train/labels/1.txt").read_text() == ""
+    counts = json.loads(Path("data/train/provenance.json").read_text())
+    assert (counts["positive_frames"], counts["negative_frames"], counts["frames"]) == (1, 1, 4)
+
+
+@pytest.mark.parametrize("judges", [("claude", "codex", "agy"), ("claude", "agy"), ("codex", "agy")])
+def test_training_export_refuses_other_judges(tmp_path, monkeypatch, judges):
+    sample, run = machine_run(tmp_path, monkeypatch, [dict.fromkeys(judges, vote())], judges)
+    with pytest.raises(ValueError, match="claude and codex"):
+        export(sample, run, Path("data/train"), set())
+
+
+@pytest.mark.parametrize("change", [dict(status="abstain"), dict(presence="absent"), dict(support=1),
+                                    dict(reviewed=True), dict(birds=[])])
+def test_training_export_refuses_edited_rows(tmp_path, monkeypatch, change):
+    sample, run = machine_run(tmp_path, monkeypatch, [dict(claude=vote(), codex=vote()),
+                                                      dict(claude=ABSENT, codex=ABSENT)])
+    rows = ai.load_jsonl(run/"panel.jsonl")
+    rows[0].update(change)
+    ai.write_jsonl_atomic(run/"panel.jsonl", rows)
+    with pytest.raises(ValueError, match="mismatch"):
+        export(sample, run, Path("data/train"), set())
+
+
+def test_training_export_checks_a_jev_veto(tmp_path, monkeypatch):
+    sample, run = machine_run(tmp_path, monkeypatch, [dict(claude=vote(), codex=vote())] * 2, jev=[.5, .9])
+    assert export(sample, run, Path("data/train"), set()) == 1
+    rows = ai.load_jsonl(run/"panel.jsonl")
+    rows[1]["status"] = "abstain"
+    ai.write_jsonl_atomic(run/"panel.jsonl", rows)
+    with pytest.raises(ValueError, match="mismatch"):
+        export(sample, run, Path("data/again"), set())
+
+
+def test_training_export_needs_one_agreed_frame(tmp_path, monkeypatch):
+    sample, run = machine_run(tmp_path, monkeypatch, [dict(claude=vote(), codex=ABSENT)])
+    with pytest.raises(ValueError, match="no agreed frames"):
+        export(sample, run, Path("data/train"), set())
+
+
 def test_machine_provenance_cannot_be_upgraded():
     from training.label_eyes.serve import validate_label
     row = dict(image_id="a", rendition_sha256="h", birds=[], origin="ai_panel", reviewed=True)
@@ -209,8 +291,8 @@ def test_benchmark_includes_abstentions_in_recall():
     assert result["eye_precision"] == result["bird_precision"] == 1
 
 
-def batch_run(tmp_path, monkeypatch, reply, evaluation=False):
-    """Four one-bird frames and three fake judges. reply(call number) supplies each answer."""
+def batch_run(tmp_path, monkeypatch, reply, evaluation=False, judges=JUDGES):
+    """Four one-bird frames and fake judges. reply(call number) supplies each answer."""
     monkeypatch.chdir(tmp_path)
     sample = Path("data/field_eye_v1" if evaluation else "data/sample")
     (sample/"renditions").mkdir(parents=True)
@@ -236,7 +318,7 @@ def batch_run(tmp_path, monkeypatch, reply, evaluation=False):
     monkeypatch.setattr(ai, "bridge", simulated)
     monkeypatch.setattr(ai.secrets, "randbelow", lambda n: 123456)
     argv = ["judges", str(sample), "--swarm", ".", "--limit", "4", "--retries", "1",
-            "--authorized-export-and-cost", "--out", "data/panel"]
+            "--authorized-export-and-cost", "--out", "data/panel", "--judges", *judges]
     monkeypatch.setattr(sys, "argv", argv + ["--benchmark"] * evaluation)
     return sample, Path("data/panel"), calls
 
@@ -247,20 +329,23 @@ def test_interrupted_call_is_not_repeated_and_run_completes(tmp_path, monkeypatc
         if number == 5:
             raise KeyboardInterrupt
         return dict(value=vote())
-    sample, panel, calls = batch_run(tmp_path, monkeypatch, reply, evaluation)
+    judges = JUDGES if evaluation else ["claude", "codex"]
+    sample, panel, calls = batch_run(tmp_path, monkeypatch, reply, evaluation, judges)
     with pytest.raises(KeyboardInterrupt):
         ai.main()
     sys.argv.append("--resume")
     ai.main()
-    assert calls == JUDGES * 4
+    assert calls == judges * 4
+    assert json.loads((panel/"usage.json").read_text())["calls"] == len(calls)
     reports = ai.load_jsonl(panel/"panel.jsonl")
-    assert [r["status"] for r in reports] == ["pseudo"] * 4
-    assert reports[1]["evidence"]["codex"] == dict(failure="unconfirmed")
-    assert json.loads((panel/"usage.json").read_text())["calls"] == 12
-    if evaluation:
+    if evaluation:  # Two of three judges still form a majority on the interrupted frame.
+        assert [r["status"] for r in reports] == ["pseudo"] * 4
+        assert reports[1]["evidence"]["codex"] == dict(failure="unconfirmed")
         assert benchmark(sample, panel)["bird_recall"] == 1
-    else:
-        assert export(sample, panel, Path("data/train"), set()) == 4
+    else:  # One of two judges does not, so the interrupted frame stays out of training.
+        assert [r["status"] for r in reports] == ["pseudo", "pseudo", "abstain", "pseudo"]
+        assert reports[2]["evidence"]["claude"] == dict(failure="unconfirmed")
+        assert export(sample, panel, Path("data/train"), set()) == 3
 
 
 def test_frame_without_votes_abstains_and_batch_continues(tmp_path, monkeypatch):

@@ -93,7 +93,12 @@ this pool never touches.
 
 - The teacher is an **open, licensed** model (Apache-2.0), verified by hash.
 - Never use proprietary or unlicensed models' outputs as labels. They may be run only as local evaluation
-  baselines.
+  baselines. There is one exception, set by the owner on 2026-12-16: an [AI judge](../../training/AI_JUDGES.md)
+  label may be used for training when Claude and Codex both judged the frame and fully agree.
+  `training/machine_training.py` enforces this and refuses a run with any other judge.
+- Antigravity (Gemini) output stays evaluation only. It never becomes a training label, alone or in a majority.
+- Every exported row records `origin`, `judges`, `permitted_use` and `reviewed: false`. AI labels never enter an
+  evaluation set, and frames where the judges disagree need a person or stay out.
 - Evaluation cohorts stay out of the pool, at folder level.
 
 ## Gate 0 — T-series eye pose (open det + optional proprietary pose)

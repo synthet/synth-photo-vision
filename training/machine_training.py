@@ -1,6 +1,6 @@
-"""Export only consensus positives to an isolated detector and masked pose packet.
+"""Export frames where Claude and Codex fully agree to an isolated detector and masked pose packet.
 
-Not for training: AI labels are evaluation evidence only. See docs/guides/TEACHER_PSEUDO_LABELS.md.
+Only this judge pair may label training data. See docs/guides/TEACHER_PSEUDO_LABELS.md#rules.
 """
 import argparse
 import hashlib
@@ -12,6 +12,9 @@ from training.audit_campaign import check_groups, protected_days
 from training.build_field_det_dataset import yolo_line
 from training.label_eyes.serve import load_jsonl, write_jsonl_atomic
 from training.judge_ledger import Ledger
+
+
+TRAINING_JUDGES = ["claude", "codex"]
 
 
 def pose_target(bird):
@@ -28,14 +31,15 @@ def pose_target(bird):
 
 
 def verified(row, report, contract):
+    """Return the agreed birds, an empty list for an agreed bird-free frame, or None without agreement."""
     if (report["image_id"] != row["image_id"] or report["rendition_sha256"] != row["rendition_sha256"]
             or report.get("origin") != "ai_panel" or report.get("reviewed") is not False
             or report["width"] != row["width"] or report["height"] != row["height"]):
         raise ValueError("panel provenance mismatch")
-    if report["status"] == "abstain":
-        return []
     evidence = report["evidence"]
-    if contract["jev"] and not .85 <= evidence["jev"]["support"] <= 1:
+    abstained = report["status"] == "abstain"
+    supported = not contract["jev"] or .85 <= evidence.get("jev", {}).get("support", 0) <= 1
+    if not abstained and not supported:
         raise ValueError("missing Jev support")
     votes = {}
     for judge in contract["judges"]:
@@ -47,8 +51,14 @@ def verified(row, report, contract):
             raise ValueError("invalid vote")
         votes[judge] = vote
     result = consensus(votes, contract["judges"], row)
-    if result["status"] != "pseudo" or result["birds"] != report["birds"]:
+    if abstained:
+        if result["status"] == "pseudo" and supported:
+            raise ValueError("panel consensus mismatch")
+        return None
+    if any(result.get(key) != report.get(key) for key in ("status", "presence", "support", "birds")):
         raise ValueError("panel consensus mismatch")
+    if result["support"] != len(TRAINING_JUDGES):
+        raise ValueError("both judges must agree")
     return result["birds"]
 
 
@@ -58,6 +68,8 @@ def export(sample, panel, out, held):
     if (contract.get("benchmark") is not False or contract["schema"] != SCHEMA
             or hashlib.sha256(manifest.read_bytes()).hexdigest() != contract["manifest_sha256"]):
         raise ValueError("expected current training contract")
+    if sorted(contract["judges"]) != TRAINING_JUDGES:
+        raise ValueError("training labels need exactly the claude and codex judges")
     start = contract["start"]
     rows = load_jsonl(manifest)[start:start+contract["limit"]]
     reports = load_jsonl(panel/"panel.jsonl")
@@ -75,12 +87,12 @@ def export(sample, panel, out, held):
                 raise ValueError("training-only sample required")
             ledger.verify(row["image_id"], report["evidence"])
             birds = verified(row, report, contract)
-            if birds:
+            if birds is not None:
                 selected.append((row, birds))
     finally:
         ledger.close()
     if not selected:
-        raise ValueError("no positive consensus")
+        raise ValueError("no agreed frames")
     out.mkdir(parents=True, exist_ok=False)
     (out/"images").mkdir()
     (out/"labels").mkdir()
@@ -93,15 +105,17 @@ def export(sample, panel, out, held):
         image = out / "images" / f"{index}.jpg"
         image.write_bytes(data)
         boxes = [yolo_line(b["bbox"], row["width"], row["height"]) for b in birds]
-        (out/"labels"/f"{index}.txt").write_text("\n".join(boxes)+"\n", encoding="utf-8")
+        (out/"labels"/f"{index}.txt").write_text("".join(b+"\n" for b in boxes), encoding="utf-8")
         targets.append(dict(row, image_path=image.resolve().as_posix(), origin="ai_panel", reviewed=False,
+                            permitted_use="training", judges=TRAINING_JUDGES,
                             targets=[pose_target(b) for b in birds]))
     write_jsonl_atomic(out/"partial_pose.jsonl", targets)
     (out/"train.txt").write_text("".join(t["image_path"]+"\n" for t in targets), encoding="utf-8")
     (out/"provenance.json").write_text(json.dumps(dict(
         contract_sha256=hashlib.sha256((panel/"contract.json").read_bytes()).hexdigest(),
         panel_sha256=hashlib.sha256((panel/"panel.jsonl").read_bytes()).hexdigest(),
-        positive_frames=len(targets), frames=len(rows))), encoding="utf-8")
+        positive_frames=sum(bool(t["targets"]) for t in targets),
+        negative_frames=sum(not t["targets"] for t in targets), frames=len(rows))), encoding="utf-8")
     return len(targets)
 
 
