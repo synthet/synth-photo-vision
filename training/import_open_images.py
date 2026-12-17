@@ -8,9 +8,11 @@ and hierarchy.json (2018_04/bbox_labels_600_hierarchy.json).
     python -m training.import_open_images data/open_images_v7/meta data/open_images_v7/birds \
         --drop training/open_images_drop.txt
 
-open_images_drop.txt lists "bird-free" photos that Claude rejected after viewing all 1,300, mostly as thumbnails:
-a real, pictured or toy bird, raw poultry, or something too unclear to rule out. Tiny birds may remain.
-Each line is a photo id and the reason. The list fits seed 42 only.
+open_images_drop.txt lists photos that Claude rejected after viewing all 3,800, mostly as thumbnails. Each line is a
+photo id and the reason. The list fits seed 42 only. Reasons for a "bird-free" photo: a real, pictured or toy bird
+(real, pictured, figure), raw poultry, or unclear. Reasons for a bird photo: a box on something else (notbird), on a
+picture, figure or bird remains (pictured, figure, dead), around a whole flock or brood (group), or on something
+unclear; or a prominent bird without a box (missing). Small errors may remain, such as a tiny bird without a box.
 
 Annotations are CC BY 4.0 and photos are listed as CC BY 2.0. The manifest keeps every photo's author, licence and
 link. Credit them if a model trained on this set is ever published.
