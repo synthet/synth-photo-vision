@@ -5,8 +5,9 @@ It needs no clicks, reference labels, or human tie-breaks. It writes AI evidence
 private directory and exits. An abstention ends that item's processing. Never merge panel
 outputs into reviewed truth, the historical evaluation sets or an owner-label file.
 
-**Evaluation only.** Never train on panel output. The [teacher rules](../docs/guides/TEACHER_PSEUDO_LABELS.md#rules)
-forbid proprietary models' outputs as labels, and the owner kept that rule for this panel on 2026-12-15.
+**Training use.** Since 2026-12-16 the owner allows training on frames where Claude and Codex fully agree, and only
+through the [training export](#training-export). Any run with another judge, including Antigravity, is evaluation
+only. See the [teacher rules](../docs/guides/TEACHER_PSEUDO_LABELS.md#rules).
 
 ## Preview
 
@@ -31,8 +32,10 @@ Only use the live switch with approval to export these photos and spend the sele
 providers' quota. One bounded example for the first three frames follows.
 
 ```powershell
-.venv/Scripts/python.exe -m training.ai_judges data/pilot_v2b --judges claude codex agy --start 0 --limit 3 --out data/panel_001 --authorized-export-and-cost
+.venv/Scripts/python.exe -m training.ai_judges data/pilot_v2b --judges claude codex --start 0 --limit 3 --out data/panel_001 --authorized-export-and-cost
 ```
+
+Use exactly these two judges for photos meant for training. Adding a third makes the run evaluation only.
 
 - Use two or three distinct families. Claude Code and Codex support `:acp` in place
   of the CLI if the swarm has a matching adapter. Antigravity uses `agy`. The swarm
@@ -83,7 +86,7 @@ A rating is a model preference and cannot establish the owner's keeper choice.
   run that is still going.
 - pseudo.jsonl is written on normal completion. It contains only machine consensus
   with reviewed=false. Positive rows include class-zero normalized yolo_boxes.
-  Absence is evidence only. Never turn it into an empty training label automatically.
+  Only the [training export](#training-export) may turn an agreed absence into an empty training label.
 
 ## Quotas and reproducibility
 
@@ -107,13 +110,14 @@ the task. Score a completed benchmark locally with
 This uses the historical bird-only exclusions, IoU 0.5, and side-independent
 eye matching within 5% of the bird diagonal. Abstentions remain in recall.
 
-### Machine export, not for training
+### Training export
 
-`training/machine_training.py` can package a completed panel as detector and pose targets.
-It stays unused under the evaluation-only rule above. Changing that needs an owner decision.
-The export rechecks the manifest, protected dates, vote geometry and consensus.
-A larger bird count from any valid judge vetoes incomplete supervision.
-The fresh output contains detector positives and a separate six-point
+`training/machine_training.py` packages a completed `--judges claude codex` run as detector and pose targets.
+It refuses any other set of judges. Both must support the answer, so a disagreement, a failed call or an
+"uncertain" reply leaves the frame out. Frames both judges call bird-free become negatives with an empty label file.
+The export rechecks the manifest, protected dates, saved replies, vote geometry and consensus.
+Before training on an export, have a person check a random sample of its frames without seeing the AI answer.
+The fresh output contains detector labels and a separate six-point
 partial_pose.jsonl with image-pixel targets and annotation_known masks.
 Unknown and unresolved points are masked. Hidden points supervise absence.
 Never pass these targets through a stock pose trainer that drops the mask.

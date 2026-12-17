@@ -26,6 +26,11 @@ small-bird recall falls from 21/34 to 13/34 and false-eye frames fall from
 The report evaluated last.pt. The copied candidate matches best.pt, selected
 on CUB. Keep both for diagnosis only.
 
+On 2026-12-16 the owner allowed AI labels for training when Claude and Codex fully agree.
+The [judge guide](../../training/AI_JUDGES.md#training-export) describes the export and its limits.
+Human review below still supplies every evaluation label, a blind check of the agreed frames
+and the frames where the judges disagree.
+
 ## Human review
 
 Run from the checkout. The label server needs only Python. Use an available
