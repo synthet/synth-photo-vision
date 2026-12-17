@@ -113,8 +113,10 @@ eye matching within 5% of the bird diagonal. Abstentions remain in recall.
 ### Training export
 
 `training/machine_training.py` packages a completed `--judges claude codex` run as detector and pose targets.
-It refuses any other set of judges. Both must support the answer, so a disagreement, a failed call or an
-"uncertain" reply leaves the frame out. Frames both judges call bird-free become negatives with an empty label file.
+It refuses any other set of judges, and the `claude:acp codex:acp` pair from the preview example. Both must agree on
+the birds and their boxes, so a disagreement there, a failed call or an "uncertain" reply leaves the frame out.
+If they disagree only about an eye, the frame is exported with that eye masked as unknown.
+Frames both judges call bird-free become negatives with an empty label file.
 The export rechecks the manifest, protected dates, saved replies, vote geometry and consensus.
 Before training on an export, have a person check a random sample of its frames without seeing the AI answer.
 The fresh output contains detector labels and a separate six-point
