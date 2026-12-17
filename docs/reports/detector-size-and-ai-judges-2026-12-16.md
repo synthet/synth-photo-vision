@@ -147,7 +147,8 @@ cause: exactly three sessions, at that point in the run, ended with a usage-limi
 Cut-off calls are never sent again. Claude reported a cost of $8.92. The other two judges
 report none.
 
-**Evaluation only.** Panel output must never become training data. See the
+**Evaluation only.** This three-judge run must never become training data. Since 2026-12-16 only runs
+judged by Claude and Codex alone can be exported for training. See the
 [teacher rules](../guides/TEACHER_PSEUDO_LABELS.md#rules).
 
 ## Reproduction
