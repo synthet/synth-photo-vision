@@ -16,6 +16,7 @@ Scripts and Ultralytics configs for building datasets and fine-tuning pose/detec
 | `eval_field.py` / [FIELD_EVALUATION.md](FIELD_EVALUATION.md) | Ground-truth bird and eye benchmark, manifest contract, and metrics |
 | `sample_field_eyes.py` / `label_eyes/` | Stratified read-only library sample (renditions + detector boxes) and a local click-labelling page for eyes |
 | `eval_eye_benchmark.py` | Compare eye models (YOLO pose, production pipeline, two-stage crop, top-down SimCC ONNX by path) on CUB held-out species or a labelled field sample |
+| `import_open_images.py` | Download a licensed Open Images V7 bird and bird-free subset into `data/`, with credits per photo |
 | `build_verified_negatives.py` | Import owner-reviewed bird-free photos into a private, hashed training manifest; reject holdout-folder overlap |
 | `configs/*.yaml` | Dataset YAMLs pointed at `data/` |
 
