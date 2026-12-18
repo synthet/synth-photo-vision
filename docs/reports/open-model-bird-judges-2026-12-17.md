@@ -16,9 +16,12 @@ okf_version: 0.1
   empty, but only 119 of its 139 boxes matched a bird (86%).
 - **The two box-finding models are precise but miss birds.** LLMDet-large and
   MM-Grounding-DINO-large were right on 93% of their boxes and found 77% and 81% of birds.
-- **Qwen3.5-9B reports a bird on almost every bird-free frame** (79 of 84).
+- **Qwen3.5-9B reports a bird on almost every bird-free frame.** It put a box on 75 of 84
+  and gave an unreadable answer on 4 more.
 
-All four models beat the current detector on every measure. This is a diagnostic on reused
+Every model finds more birds than the current detector. Qwen3.5-9B is worse than the
+detector on boxes right and on bird-free frames; the other three beat it on every measure.
+This is a diagnostic on reused
 samples, not a promotion decision. No weights, thresholds or production settings changed,
 and no photo left this PC.
 
@@ -48,8 +51,9 @@ Prompts: LLMDet and MM-Grounding-DINO were given `bird` alone, or `bird` among m
 insect, person, plant and rock. Both Qwen models were asked for boxes in their own
 `bbox_2d` format, once plainly and once with a reminder that many photos show no bird.
 Photos went to Qwen at no more than 1536 px. The box-finding models ran at their normal
-800 px input, with the attention layers computed a slice at a time to fit the GPU. On test
-photos, the slicing gave exactly the same output as the original.
+800 px input, with the attention layers computed a slice at a time to fit the GPU. In a probe
+on 6 calibration photos at 480 px, the sliced and the original model gave exactly the same
+output. At 800 px the original does not fit the GPU, so it could not be compared there.
 
 ## Results
 
@@ -72,7 +76,7 @@ By sample (birds found, bird-free frames left empty, boxes right):
 | Model | Confirmation | November |
 |---|---|---|
 | Current detector | 29/43, 27/63, 39% | 57/82, 10/21, 71% |
-| LLMDet-large | 33/43, 62/63, 89% | 63/82, 21/21, 96% |
+| LLMDet-large | 33/43, 62/63, 89% | 63/82, 21/21, 95% |
 | MM-Grounding-DINO-large | 35/43, 57/63, 83% | 66/82, 21/21, 99% |
 | Qwen3.5-9B | 32/43, 4/63, 29% | 81/82, 1/21, 74% |
 | Qwen3-VL-8B | 38/43, 62/63, 78% | 81/82, 20/21, 90% |
@@ -90,6 +94,8 @@ birds in calibration, a setting can pass there by a few frames.
   its rate on ordinary bird-free photos. The open models were not part of that selection.
 - **Frames whose only labelled subjects are not birds are left out**, as in the 16 December
   report. Boxes on other animals were not measured.
+- Qwen ran as Q4_K_M quantised weights and the box-finding models in fp16. Full-precision
+  weights may score differently.
 - The test samples share shooting days with calibration, so they are not fully independent.
 
 Outputs are in `data/open_model_bench` (git-ignored): `contract.json`, `choice.json`,
