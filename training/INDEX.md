@@ -10,6 +10,7 @@ Scripts and Ultralytics configs for building datasets and fine-tuning pose/detec
 | `train_pose.py` | Fine-tune YOLO pose → run-scoped candidate weights |
 | `train_detect.py` | Fine-tune YOLO detect → run-scoped candidate weights |
 | `run_safety.py` | Reject reused run directories and outputs outside candidate locations |
+| `benchmark_open_models.py` | Test open local models (LLMDet, MM-Grounding-DINO, Qwen vision) as bird judges on the labelled field samples, under the memory guard |
 | `memory_guard.py` | Check free memory and set a hard limit before loading a large local model, one model at a time (Windows) |
 | `train_ctl.py` | Pause/resume helpers for long runs |
 | `teacher/` | RTMDet pseudo-labels ([guide](../docs/guides/TEACHER_PSEUDO_LABELS.md)); `eye_alignment.py` / `rtmpose_bird_eye.py` for verified teacher→YOLO geometry (local ONNX path only) |
