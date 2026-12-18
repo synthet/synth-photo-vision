@@ -1,4 +1,5 @@
 """The guard limits a whole process tree, so each case runs in its own process with small numbers and no GPU."""
+import functools
 import os
 from pathlib import Path
 import subprocess
@@ -30,14 +31,40 @@ def name():
     return f"memory-guard-test-{uuid.uuid4()}"
 
 
+@windows
 @pytest.mark.parametrize("system, gpu, reason", [(12, 8, "12.0 GB system"), (20, 3, "3.0 GB GPU")])
-def test_refuses_when_too_little_memory_is_free(monkeypatch, capsys, system, gpu, reason):
+def test_refuses_when_too_little_memory_is_free(monkeypatch, capsys, name, system, gpu, reason):
     monkeypatch.setattr(memory_guard, "free_commit", lambda: system*memory_guard.GB)
     monkeypatch.setattr(memory_guard, "free_gpu", lambda: gpu*memory_guard.GB)
-    monkeypatch.setattr(memory_guard, "_windows", lambda: pytest.fail("went on to load"))
     with pytest.raises(MemoryError, match=f"{reason} memory is free"):
-        memory_guard.guard()
+        memory_guard.guard(name=name)
     assert f"free system memory: {system}.0 GB, minimum 13 GB" in capsys.readouterr().out
+    assert memory_guard._held(memory_guard._windows(), name) is None, "a refused guard left its limit behind"
+
+
+@windows
+def test_missing_nvidia_smi_is_one_clear_line(monkeypatch, capsys, name):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+    monkeypatch.setattr(memory_guard, "free_commit", lambda: 20*memory_guard.GB)
+    monkeypatch.setattr(memory_guard.subprocess, "run", missing)
+    monkeypatch.setattr(memory_guard, "guard", functools.partial(memory_guard.guard, name=name))
+    with pytest.raises(SystemExit) as stop:
+        memory_guard.main(["--", "python", "-c", "pass"])
+    out, error = capsys.readouterr()
+    assert stop.value.code == 2 and "free system memory: 20.0 GB" in out
+    assert error.strip().count("\n") == 0 and "GPU memory could not be read" in error and "Traceback" not in error
+
+
+@pytest.mark.parametrize("listed, result", [("7000\n", 7000*2**20),
+                                            ("7000\n8000\n", "supports one GPU; nvidia-smi lists 2")])
+def test_free_gpu_reads_the_only_gpu(monkeypatch, listed, result):
+    monkeypatch.setattr(memory_guard.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, listed))
+    if isinstance(result, int):
+        assert memory_guard.free_gpu() == result
+    else:
+        with pytest.raises(RuntimeError, match=result):
+            memory_guard.free_gpu()
 
 
 @windows
@@ -70,7 +97,17 @@ def test_command_line_starts_a_relative_path_and_explains_the_failure(name):
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=python.parent.parent,
                             env=dict(os.environ, PYTHONPATH=root), timeout=60)
     assert result.returncode == 1 and "MemoryError" in result.stderr
-    assert "failed under the 0.3 GB memory limit" in result.stderr and "0.3 GB allowed" in result.stdout
+    assert "asked for more than the 0.3 GB memory limit" in result.stderr and "0.3 GB allowed" in result.stdout
+
+
+@windows
+@pytest.mark.parametrize("child, code", [(5, 5), (-1073741819, 3221225477)])  # the second is a Windows crash
+def test_command_exit_code_is_passed_on_without_blaming_memory(name, child, code):
+    run = (f"import functools, sys\nfrom training import memory_guard as m\nm.free_gpu = lambda: 8*m.GB\n"
+           f"m.guard = functools.partial(m.guard, name={name!r})\n"
+           f"m.main(['--min-free-gb', '.1', '--', sys.executable, '-c', 'import os; os._exit({child})'])")
+    result = subprocess.run([sys.executable, "-c", run], capture_output=True, text=True, timeout=60)
+    assert result.returncode == code and "memory limit" not in result.stderr
 
 
 @windows
@@ -87,6 +124,13 @@ def test_second_model_is_refused_until_the_first_process_has_ended(name):
         first.communicate()
     out, error = start("print('loaded')", name).communicate(timeout=60)
     assert "loaded" in out, error
+
+
+@windows
+def test_an_already_guarded_process_is_told_so(name):
+    code = "again = m.guard(memory_gb=5, name={name!r})\nprint('nested', again() == peak())".format(name=name)
+    out, error = start(code, name).communicate(timeout=60)
+    assert "already guarded" in out and "nested True" in out, error
 
 
 @windows

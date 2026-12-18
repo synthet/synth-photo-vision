@@ -6,8 +6,8 @@ guard() before it loads a model, and cap_torch() too if it uses PyTorch. Any oth
     python -m training.memory_guard -- data/open_models/llama_b13394/llama-server.exe -m model.gguf
 
 The process and everything it starts share one memory limit, which also counts the GPU memory they use. Loading is
-refused when too little memory is free or another guarded model is still running. When the process ends, so does
-everything it started.
+refused when too little memory is free, or while another guarded model runs anywhere on this PC. When the process
+ends, so does everything it started. A process that is already guarded keeps its limit. The guard supports one GPU.
 """
 import argparse
 import ctypes
@@ -20,8 +20,8 @@ GB = 2**30
 MEMORY_GB = 9  # system and GPU memory together, for the process and all it starts
 MIN_FREE_GB = 13  # the limit above plus room for other programs
 GPU_GB = 7  # must be free on the GPU; PyTorch may allocate 1 GB less, because CUDA itself needs some
-JOB_NAME = "synth-photo-vision-large-model"
-JOB_MEMORY, KILL_ON_CLOSE, EXTENDED_LIMITS, ALREADY_EXISTS = 0x200, 0x2000, 9, 183
+JOB_NAME = "synth-photo-vision-large-model"  # in the Global namespace, so the rule holds across logon sessions
+JOB_MEMORY, KILL_ON_CLOSE, EXTENDED_LIMITS, ALREADY_EXISTS, JOB_QUERY = 0x200, 0x2000, 9, 183, 4
 
 
 class _Basic(ctypes.Structure):
@@ -44,8 +44,10 @@ def _windows():
     if sys.platform != "win32":
         raise RuntimeError("the memory guard needs Windows")
     api = ctypes.WinDLL("kernel32", use_last_error=True)
-    api.CreateJobObjectW.restype = api.GetCurrentProcess.restype = wintypes.HANDLE
+    api.CreateJobObjectW.restype = api.OpenJobObjectW.restype = api.GetCurrentProcess.restype = wintypes.HANDLE
     api.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    api.OpenJobObjectW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    api.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
     api.CloseHandle.argtypes = [wintypes.HANDLE]
     api.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     api.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
@@ -63,20 +65,40 @@ def free_commit():
 
 
 def free_gpu():
-    reply = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits", "--id=0"],
-                           capture_output=True, text=True, check=True)
-    return int(reply.stdout)*2**20
+    try:
+        reply = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                               capture_output=True, text=True, check=True)
+        free = [int(line) for line in reply.stdout.split()]
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise RuntimeError(f"model not loaded: the free GPU memory could not be read ({error})") from error
+    if len(free) != 1:
+        raise RuntimeError(f"model not loaded: the guard supports one GPU; nvidia-smi lists {len(free)}")
+    return free[0]*2**20
+
+
+def _held(api, name):
+    """The existing guard of that name, or None."""
+    return api.OpenJobObjectW(JOB_QUERY, False, "Global\\"+name) or None
 
 
 def guard(memory_gb=MEMORY_GB, min_free_gb=MIN_FREE_GB, gpu_gb=GPU_GB, name=JOB_NAME):
     """Check free memory, then limit this process and its children. Returns a function that gives the most
     memory asked for at once in bytes, including requests that Windows refused."""
-    for what, free, needed in (("system", free_commit(), min_free_gb), ("GPU", free_gpu(), gpu_gb)):
+    api = _windows()
+    job = _held(api, name)
+    if job:
+        inside = wintypes.BOOL()
+        if api.IsProcessInJob(api.GetCurrentProcess(), job, ctypes.byref(inside)) and inside:
+            print("this process is already guarded and keeps its limit", flush=True)
+            return _peak(api, job)
+        api.CloseHandle(job)
+        raise RuntimeError("model not loaded: another guarded model is still running")
+    for what, read, needed in (("system", free_commit, min_free_gb), ("GPU", free_gpu, gpu_gb)):
+        free = read()
         print(f"free {what} memory: {free/GB:.1f} GB, minimum {needed} GB", flush=True)
         if free < needed*GB:
             raise MemoryError(f"model not loaded: {free/GB:.1f} GB {what} memory is free, {needed} GB is needed")
-    api = _windows()
-    job = api.CreateJobObjectW(None, name)
+    job = api.CreateJobObjectW(None, "Global\\"+name)
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
     if ctypes.get_last_error() == ALREADY_EXISTS:
@@ -87,13 +109,16 @@ def guard(memory_gb=MEMORY_GB, min_free_gb=MIN_FREE_GB, gpu_gb=GPU_GB, name=JOB_
     if not (api.SetInformationJobObject(job, EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits))
             and api.AssignProcessToJobObject(job, api.GetCurrentProcess())):
         raise ctypes.WinError(ctypes.get_last_error())
+    return _peak(api, job)  # the job handle stays open on purpose: Windows ends the children when this process ends
 
+
+def _peak(api, job):
     def peak():
         now = _Limits()
         if not api.QueryInformationJobObject(job, EXTENDED_LIMITS, ctypes.byref(now), ctypes.sizeof(now), None):
             raise ctypes.WinError(ctypes.get_last_error())
         return now.peak_job
-    return peak  # the job handle stays open on purpose: Windows ends the children when this process ends
+    return peak
 
 
 def cap_torch(gpu_gb=GPU_GB-1):
@@ -116,9 +141,11 @@ def main(argv=None):
         parser.exit(2, f"{error}\n")
     program, *rest = args.command
     code = subprocess.run([str(Path(program)), *rest]).returncode  # Windows needs backslashes in a relative path
-    print(f"exit code {code}, asked for up to {peak()/GB:.1f} GB, {args.memory_gb:g} GB allowed", flush=True)
-    if code:
-        parser.exit(1, f"the command failed under the {args.memory_gb:g} GB memory limit; its own message is above\n")
+    asked = peak()
+    print(f"exit code {code}, asked for up to {asked/GB:.1f} GB, {args.memory_gb:g} GB allowed", flush=True)
+    if asked > args.memory_gb*GB:
+        print(f"the command asked for more than the {args.memory_gb:g} GB memory limit", file=sys.stderr, flush=True)
+    sys.exit(code - 2**32 if code >= 2**31 else code)  # Windows reports a crash as a large unsigned code
 
 
 if __name__ == "__main__":
