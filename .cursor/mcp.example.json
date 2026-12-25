@@ -1,15 +1,3 @@
 {
-  "mcpServers": {
-    "llmwiki-ro-core": {
-      "_comment": "Shared evidence-bound LLM Wiki (read/search). Skill: .cursor/skills/llm-wiki/SKILL.md. Root: D:/Projects/synthet-llm-wiki",
-      "command": "uv",
-      "args": [
-        "run",
-        "--project",
-        "D:/Projects/synthet-llm-wiki",
-        "python",
-        "D:/Projects/synthet-llm-wiki/scripts/run_llmwiki_mcp.py"
-      ]
-    }
-  }
+  "mcpServers": {}
 }
