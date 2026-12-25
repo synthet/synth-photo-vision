@@ -1,6 +1,8 @@
-# Synth Photo Vision (`eye-quality`)
+<img src="assets/icon-256.png" width="96" height="96" alt="Synth Photo Vision icon">
 
-Wildlife eye localization (YOLO pose) and heuristic eye-focus scoring for stack-relative culling.
+# Synth Photo Vision
+
+Wildlife eye localization (YOLO pose) and heuristic eye-focus scoring for stack-relative culling. The Python package is `eye-quality`.
 
 ## Install
 
